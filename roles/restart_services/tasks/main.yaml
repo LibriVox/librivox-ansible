@@ -5,6 +5,6 @@
     state: restarted
   with_items:
     - mariadb
-    - php8.1-fpm
+    - php8.5-fpm
     - apache2
   become: true
