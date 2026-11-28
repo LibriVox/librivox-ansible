@@ -20,7 +20,7 @@ book information is there, the user information is anonymized.
 
 ### Prerequisites
 
-* An Ubuntu Jammy 22.04 environment, the target.
+* An Ubuntu Resolute 26.04 environment, the target.
 * An environment to run these Ansible playbooks in, the executor.
 * SSH access to the target from the executor.
 * Sudo access in the target.
