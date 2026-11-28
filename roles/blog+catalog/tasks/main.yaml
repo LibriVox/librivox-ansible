@@ -42,6 +42,13 @@
     version: '{{ catalog_git_version }}'
     force: yes
 
+- name: Install catalog Composer dependencies
+  command: composer install --no-dev --no-interaction --prefer-dist
+  args:
+    chdir: /librivox/www/librivox.org/catalog
+  environment:
+    COMPOSER_ALLOW_SUPERUSER: "1"
+
 - name: CodeIgniter sessions directory
   file:
     path: /tmp/php-sessions

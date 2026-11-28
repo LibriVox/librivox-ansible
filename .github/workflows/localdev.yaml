@@ -17,7 +17,7 @@ on:
 
 jobs:
   deploy-localdev-reusable:
-    runs-on: 'ubuntu-22.04'
+    runs-on: 'ubuntu-26.04'
     timeout-minutes: 15
     steps:
 
@@ -32,7 +32,7 @@ jobs:
         id: lxc
         with:
           dist: ubuntu
-          release: jammy
+          release: resolute
           name: librivox.org
 
       - name: Run localdev.yaml playbook
