@@ -144,3 +144,8 @@ $wgSMTP = [
 ];
 
 $wgDiffEngine = 'wikidiff2';
+
+$wgCacheDirectory = '/var/cache/mediawiki';
+$wgLocalisationCacheConf['store'] = 'detect'; 
+$wgLocalisationCacheConf['storeClass'] = LCStoreCDB::class;
+$wgLocalisationCacheConf['storeDirectory'] = '/var/cache/mediawiki/l10n';
