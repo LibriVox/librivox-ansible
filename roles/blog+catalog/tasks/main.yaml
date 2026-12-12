@@ -36,7 +36,7 @@
 
 - name: Git checkout
   git:
-    repo: https://github.com/LibriVox/librivox-catalog.git
+    repo: https://github.com/notartom/librivox-catalog.git
     dest: /librivox/www/librivox.org/catalog
     refspec: '{{ catalog_git_refspec }}'
     version: '{{ catalog_git_version }}'
