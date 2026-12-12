@@ -36,11 +36,16 @@
 
 - name: Git checkout
   git:
-    repo: https://github.com/LibriVox/librivox-catalog.git
+    repo: https://github.com/notartom/librivox-catalog.git
     dest: /librivox/www/librivox.org/catalog
     refspec: '{{ catalog_git_refspec }}'
     version: '{{ catalog_git_version }}'
     force: yes
+
+- name: Catalog Composer dependencies
+  command: composer install --no-dev --no-interaction --prefer-dist
+  args:
+    chdir: /librivox/www/librivox.org/catalog
 
 - name: CodeIgniter sessions directory
   file:
