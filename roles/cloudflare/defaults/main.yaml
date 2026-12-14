@@ -1,0 +1,39 @@
+---
+# Zone-level Cloudflare WAF Custom Rules (phase: http_request_firewall_custom).
+# Deployed declaratively via PUT, so this list is the single source of truth
+# for all WAF custom rules on the zone.
+cloudflare_waf_custom_rules:
+  - ref: ansible_wiki_crawler_traps
+    description: "[Managed by librivox-ansible] Challenge anonymous wiki history/diff/special crawler traps"
+    action: managed_challenge
+    enabled: true
+    expression: >-
+      (http.host eq "wiki.librivox.org") and
+      (not http.cookie contains "librivox_mediawikiUserID=") and
+      (
+      lower(http.request.uri.query) contains "diff=" or
+      lower(http.request.uri.query) contains "oldid=" or
+      lower(http.request.uri.query) contains "action=history" or
+      lower(http.request.uri.query) contains "action=raw" or
+      lower(http.request.uri.query) contains "action=info" or
+      lower(http.request.uri.query) contains "printable=" or
+      lower(http.request.uri.query) contains "limit=" or
+      lower(http.request.uri.query) contains "special:recentchanges" or
+      lower(http.request.uri.query) contains "special:log" or
+      lower(http.request.uri.query) contains "special:contributions" or
+      lower(http.request.uri.query) contains "special:newfiles" or
+      lower(http.request.uri.query) contains "special:whatlinkshere" or
+      lower(http.request.uri.query) contains "special:export" or
+      lower(http.request.uri.query) contains "special%3arecentchanges" or
+      lower(http.request.uri.query) contains "special%3alog" or
+      lower(http.request.uri.query) contains "special%3acontributions" or
+      lower(http.request.uri.query) contains "special%3anewfiles" or
+      lower(http.request.uri.query) contains "special%3awhatlinkshere" or
+      lower(http.request.uri.query) contains "special%3aexport" or
+      lower(http.request.uri.path) contains "special:recentchanges" or
+      lower(http.request.uri.path) contains "special:log" or
+      lower(http.request.uri.path) contains "special:contributions" or
+      lower(http.request.uri.path) contains "special:newfiles" or
+      lower(http.request.uri.path) contains "special:whatlinkshere" or
+      lower(http.request.uri.path) contains "special:export"
+      )
