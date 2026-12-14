@@ -12,19 +12,19 @@
   become: true
 
 - name: privkey
-  openssl_privatekey:
+  community.crypto.openssl_privatekey:
     path: /etc/letsencrypt/live/librivox.org/privkey.pem
   become: true
 
 - name: csr
-  openssl_csr:
+  community.crypto.openssl_csr:
     privatekey_path: /etc/letsencrypt/live/librivox.org/privkey.pem
     path: /etc/letsencrypt/live/librivox.org/localdev.csr
     subject_alt_name: "DNS:librivox.org,DNS:forum.librivox.org,DNS:wiki.librivox.org"
   become: true
 
 - name: self-signed cert
-  openssl_certificate:
+  community.crypto.x509_certificate:
     path: /etc/letsencrypt/live/librivox.org/cert.pem
     privatekey_path: /etc/letsencrypt/live/librivox.org/privkey.pem
     csr_path: /etc/letsencrypt/live/librivox.org/localdev.csr

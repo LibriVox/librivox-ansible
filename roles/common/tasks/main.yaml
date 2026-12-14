@@ -78,7 +78,7 @@
   notify: Restart Apache
 
 - name: Apache modules
-  apache2_module:
+  community.general.apache2_module:
     name: '{{ item }}'
     state: present
   with_items:
