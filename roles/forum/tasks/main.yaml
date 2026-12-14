@@ -1,12 +1,12 @@
 ---
 - name: Create database
-  mysql_db:
+  ansible.mariadb.mariadb_db:
     name: librivox_forum
     state: present
   become: true
 
 - name: Database user
-  mysql_user:
+  ansible.mariadb.mariadb_user:
     name: librivox_forum
     password: "{{ forum_db_password }}"
     priv: librivox_forum.*:ALL

@@ -20,13 +20,13 @@
 
 - name: Create catalog database
   # We let the database be imported manually if necessary
-  mysql_db:
+  ansible.mariadb.mariadb_db:
     name: librivox_catalog
     state: present
   become: true
 
 - name: Catalog database user
-  mysql_user:
+  ansible.mariadb.mariadb_user:
     name: catalog
     password: "{{ catalog_db_password }}"
     priv: librivox_catalog.*:ALL/librivox_forum.*:ALL
@@ -91,13 +91,13 @@
 
 - name: Create blog database
   # We let the database be imported manually if necessary
-  mysql_db:
+  ansible.mariadb.mariadb_db:
     name: librivox_blog
     state: present
   become: true
 
 - name: WordPress database user
-  mysql_user:
+  ansible.mariadb.mariadb_user:
     name: librivox_blog
     password: "{{ blog_db_password }}"
     priv: librivox_blog.*:ALL
