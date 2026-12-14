@@ -1,0 +1,23 @@
+---
+- name: Install nftables
+  apt:
+    name: nftables
+    state: present
+  become: true
+
+- name: Configure nftables
+  template:
+    src: nftables.conf
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: '0755'
+    validate: '/usr/sbin/nft -c -f %s'
+  become: true
+  notify: Restart nftables
+
+- name: Enable nftables on boot
+  service:
+    name: nftables
+    enabled: true
+  become: true
