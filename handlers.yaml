@@ -18,3 +18,7 @@
 - name: Restart MariaDB
   debug:
     msg: "Don't forget to restart MariaDB!"
+
+- name: Restart nftables
+  debug:
+    msg: "Don't forget to restart nftables!"
