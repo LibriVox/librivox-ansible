@@ -12,6 +12,7 @@
     - { 'role': 'backup', 'tags': 'backup' }
     - { 'role': 'sftp_access', 'tags': 'sftp_access' }
     - { 'role': 'maintenance', 'tags': 'maintenance' }
+    - { 'role': 'cloudflare', 'tags': 'cloudflare' }
   handlers:
     - import_tasks: handlers.yaml
 
