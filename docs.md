@@ -87,3 +87,23 @@ manually (ie, restored from backups):
 
 The playbooks don't (and can't) setup the PTR and SPF records to allow the
 server to send out emails. This is needed by the forum.
+
+## Cloudflare
+
+The `cloudflare` role declaratively manages Cloudflare WAF Custom Rules for
+production (`roles/cloudflare/defaults/main.yaml`) by `PUT`ting the zone's
+`http_request_firewall_custom` entrypoint ruleset, replacing any rules in that
+phase.
+
+`vars/production.enc` must define:
+
+* `cloudflare_zone_id`: The Zone ID for `librivox.org` (from the Cloudflare
+  dashboard Overview page).
+* `cloudflare_api_token`: A scoped Cloudflare API Token with
+  **Zone → Zone WAF → Edit** permission for `librivox.org`.
+
+To apply only Cloudflare rules without touching the server:
+
+```
+$ ansible-playbook -i inventory.yaml librivox.yaml --limit production --tags cloudflare --ask-vault-pass
+```

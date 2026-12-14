@@ -1,0 +1,21 @@
+---
+- name: Deploy Cloudflare WAF custom rules
+  ansible.builtin.uri:
+    url: "https://api.cloudflare.com/client/v4/zones/{{ cloudflare_zone_id }}/rulesets/phases/http_request_firewall_custom/entrypoint"
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ cloudflare_api_token }}"
+    body_format: json
+    body:
+      description: "Managed by librivox-ansible (roles/cloudflare) - do not edit manually in Cloudflare dashboard"
+      rules: "{{ cloudflare_waf_custom_rules }}"
+    status_code: 200
+  # uri defaults to reporting ok even on PUT; mark as changed since we push the ruleset
+  changed_when: true
+  # Run from the Ansible controller as the local user rather than over SSH / with sudo
+  delegate_to: localhost
+  become: false
+  # Cloudflare rules are zone-wide; only push once even if production gains multiple hosts
+  run_once: true
+  # Avoid leaking cloudflare_api_token in -v output or error logs (temporarily remove to debug 4xx bodies)
+  no_log: true
