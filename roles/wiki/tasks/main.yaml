@@ -1,6 +1,6 @@
 ---
 - name: Database user
-  mysql_user:
+  ansible.mariadb.mariadb_user:
     name: mediawiki
     password: "{{ wiki_db_password }}"
     priv: librivox_mediawiki.*:ALL
@@ -9,7 +9,7 @@
   become: true
 
 - name: Create database
-  mysql_db:
+  ansible.mariadb.mariadb_db:
     name: librivox_mediawiki
     state: present
   become: true
