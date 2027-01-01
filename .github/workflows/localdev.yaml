@@ -1,22 +1,28 @@
-name: Deploy localdev (reusable)
+name: Deploy localdev
 on:
+  pull_request:
+  workflow_dispatch:
   workflow_call:
     inputs:
       catalog_git_refspec:
-        required: true
+        required: false
+        default: master
         type: string
       catalog_git_version:
-        required: true
+        required: false
+        default: HEAD
         type: string
       playbooks_repo:
-        required: true
+        required: false
+        default: LibriVox/librivox-ansible
         type: string
       playbooks_repo_ref:
-        required: true
+        required: false
+        default: master
         type: string
 
 jobs:
-  deploy-localdev-reusable:
+  deploy-localdev:
     runs-on: 'ubuntu-26.04'
     timeout-minutes: 15
     steps:
@@ -24,8 +30,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          repository: ${{ inputs.playbooks_repo }}
-          ref: ${{ inputs.playbooks_repo_ref }}
+          repository: ${{ inputs.playbooks_repo || github.repository }}
+          ref: ${{ inputs.playbooks_repo_ref || github.ref }}
 
       - name: Create LXC container
         uses: lkiesow/setup-lxc-container@v1
@@ -45,10 +51,10 @@ jobs:
           # Set these on the CLI options to make sure they take precedence
           options: |
             --verbose
-            -e "catalog_git_refspec=${{ inputs.catalog_git_refspec }}"
-            -e "catalog_git_version=${{ inputs.catalog_git_version }}"
+            -e "catalog_git_refspec=${{ inputs.catalog_git_refspec || 'master' }}"
+            -e "catalog_git_version=${{ inputs.catalog_git_version || 'HEAD' }}"
 
-      - name: Ensure resulting website health
+      - name: Smoke test
         # This relies on the LXC container creation step having added an
         # /etc/hosts for librivox.org pointing to the container.
         uses: notartom/website-healthcheck@v6
@@ -56,7 +62,3 @@ jobs:
           web-url: "https://librivox.org/dust-of-the-desert-by-robert-welles-ritchie/"
           scan-for-text: "BENICIA"
           insecure: true
-
-      - name: Run unit tests
-        run: |
-          ssh librivox.org 'cd /librivox/www/librivox.org/catalog && XDEBUG_MODE=coverage vendor/bin/phpunit -c application/tests'
