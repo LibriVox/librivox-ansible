@@ -1,0 +1,3 @@
+[client]
+user = {{ item.user }}
+password = "{{ item.password | replace('\\', '\\\\') | replace('"', '\\"') }}"

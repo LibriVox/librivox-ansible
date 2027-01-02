@@ -1,21 +1,70 @@
-- name: Backups directories
+- name: Backups root directory
   file:
-    path: '{{ item }}'
+    path: /backups
     state: directory
     owner: "{{ ansible_facts['user_id'] }}"
     group: "{{ ansible_facts['user_id'] }}"
+    mode: '0700'
+  become: true
+
+- name: Backups subdirectories
+  file:
+    path: '{{ item }}'
+    state: directory
+    mode: '0700'
   with_items:
     - /backups/database
     - /backups/validator
+    - /backups/user-content
+    - /backups/user-content/wiki
     - /backups/user-content/wiki/images
+    - /backups/user-content/wp-content
     - /backups/user-content/wp-content/uploads
+
+- name: /librivox/etc directory
+  file:
+    path: /librivox/etc
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
   become: true
+
+- name: /librivox/etc/backup directory
+  file:
+    path: /librivox/etc/backup
+    state: directory
+    owner: "{{ ansible_facts['user_id'] }}"
+    group: "{{ ansible_facts['user_id'] }}"
+    mode: '0700'
+  become: true
+
+- name: Backup GPG passphrase file
+  copy:
+    content: "{{ backups_gpg_passphrase }}\n"
+    dest: /librivox/etc/backup/gpg-passphrase
+    mode: '0600'
+  no_log: true
+  tags: passwords
+
+- name: Backup MySQL client config files
+  template:
+    src: mysql.cnf.j2
+    dest: "/librivox/etc/backup/mysql-{{ item.name }}.cnf"
+    mode: '0600'
+  loop:
+    - { name: blog, user: librivox_blog, password: "{{ blog_db_password }}" }
+    - { name: catalog, user: catalog, password: "{{ catalog_db_password }}" }
+    - { name: mediawiki, user: mediawiki, password: "{{ wiki_db_password }}" }
+    - { name: forum, user: librivox_forum, password: "{{ forum_db_password }}" }
+  no_log: true
+  tags: passwords
 
 - name: Upload backup
   template:
     src: backup
     dest: /librivox/bin/backup
-    mode: 0755
+    mode: '0700'
 
 - name: backup cronjob
   cron:
