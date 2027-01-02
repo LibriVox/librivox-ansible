@@ -3,11 +3,77 @@ set -euo pipefail
 
 umask 077
 
+BACKUP_USER='{{ ansible_facts["user_id"] }}'
 BACKUP_ROOT=/backups
+FULL_ROOT="$BACKUP_ROOT/full"
 CONFIG_DIR=/librivox/etc/backup
 GPG_PASSPHRASE_FILE="$CONFIG_DIR/gpg-passphrase"
 LOCK_FILE="$CONFIG_DIR/.lock"
 RSYNC_NET_URL='{{ rsync_net_url }}'
+
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [--full | --restore [--yes]]
+
+Modes:
+  (default)  Daily backup: dump databases (30-day retention), sync rolling
+             snapshots of validator/wiki/wp-content, and push /backups to
+             rsync.net.
+  --full     Local-only full backup for container recreation: dump databases
+             and sync all user content (including /librivox/shared/uploads/uploads)
+             into $FULL_ROOT without syncing to rsync.net.
+  --restore  Restore databases and all user content from $FULL_ROOT onto the
+             local host (requires apache2 stopped; invokes sudo for www-data
+             directories). Pass --yes to skip the confirmation prompt.
+EOF
+}
+
+MODE=daily
+AUTO_YES=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --full)
+            if [ "$MODE" != "daily" ]; then
+                echo "ERROR: Cannot combine modes" >&2
+                usage >&2
+                exit 2
+            fi
+            MODE=full
+            ;;
+        --restore)
+            if [ "$MODE" != "daily" ]; then
+                echo "ERROR: Cannot combine modes" >&2
+                usage >&2
+                exit 2
+            fi
+            MODE=restore
+            ;;
+        --yes|-y)
+            AUTO_YES=1
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "ERROR: Unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+if [ "$AUTO_YES" -eq 1 ] && [ "$MODE" != "restore" ]; then
+    echo "ERROR: --yes is only valid with --restore" >&2
+    usage >&2
+    exit 2
+fi
+
+if [ "$BACKUP_USER" != "root" ] && [ "$(id -u)" -eq 0 ]; then
+    echo "ERROR: Run $(basename "$0") as $BACKUP_USER, not root (sudo is invoked automatically where needed)" >&2
+    exit 1
+fi
 
 # Ensure /backups is actually mounted so we don't fill up /
 if ! mountpoint -q "$BACKUP_ROOT"; then
@@ -15,19 +81,20 @@ if ! mountpoint -q "$BACKUP_ROOT"; then
     exit 1
 fi
 
-# Prevent overlapping backup runs
+# Prevent overlapping backup/restore runs
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
-    echo "ERROR: Another backup is already running" >&2
+    echo "ERROR: Another backup or restore is already running" >&2
     exit 1
 fi
 
-# Stage today's database dumps in a temp dir so partial/failed dumps never
-# overwrite good backups or trigger pruning.
-today="$(date +%F)"
-db_dir="$BACKUP_ROOT/database/$today"
-tmp_dir="$(mktemp -d "$BACKUP_ROOT/database/.tmp-XXXXXX")"
-trap 'rm -rf -- "$tmp_dir"' EXIT
+tmp_dir=""
+cleanup() {
+    if [ -n "$tmp_dir" ]; then
+        rm -rf -- "$tmp_dir"
+    fi
+}
+trap cleanup EXIT
 
 dump_db() {
     local name="$1"
@@ -50,19 +117,35 @@ dump_db() {
     fi
 }
 
-dump_db blog librivox_blog
-dump_db catalog librivox_catalog
-dump_db mediawiki librivox_mediawiki
-dump_db forum librivox_forum
+# Stage database dumps in a temp dir so partial/failed dumps never overwrite
+# good backups or trigger pruning.
+dump_all_dbs() {
+    local target_dir="$1"
+    mkdir -p "$target_dir"
+    tmp_dir="$(mktemp -d "$target_dir/.tmp-XXXXXX")"
 
-mkdir -p "$db_dir"
-mv -f "$tmp_dir"/*.sql.zst.gpg "$db_dir/"
-rmdir "$tmp_dir"
+    dump_db blog librivox_blog
+    dump_db catalog librivox_catalog
+    dump_db mediawiki librivox_mediawiki
+    dump_db forum librivox_forum
 
-# Only prune old DB backups after today's dumps have succeeded
-find "$BACKUP_ROOT/database" -mindepth 1 -maxdepth 1 -type d \
-    -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' \
-    -mtime +30 -exec rm -rf -- {} +
+    mv -f "$tmp_dir"/*.sql.zst.gpg "$target_dir/"
+    rmdir "$tmp_dir"
+    tmp_dir=""
+}
+
+restore_db() {
+    local name="$1"
+    local db="$2"
+    local src="$FULL_ROOT/database/${db}.sql.zst.gpg"
+
+    echo "Restoring database $db ..."
+    gpg --batch --pinentry-mode loopback \
+        --passphrase-file "$GPG_PASSPHRASE_FILE" \
+        --decrypt "$src" \
+        | zstd -dc \
+        | mysql --defaults-extra-file="$CONFIG_DIR/mysql-${name}.cnf" "$db"
+}
 
 # Rsync helper that tolerates exit code 24 (vanished source files on a live site)
 sync_dir() {
@@ -73,6 +156,203 @@ sync_dir() {
     fi
     return 0
 }
+
+sync_dir_linked() {
+    local link_dest="$1"
+    local src="$2"
+    local dst="$3"
+    local opts=(-rlpt --chmod=u+rwX --delete)
+    if [ -d "$link_dest" ]; then
+        opts+=(--link-dest="$link_dest")
+    fi
+    sync_dir "${opts[@]}" "$src" "$dst"
+}
+
+if [ "$MODE" = "restore" ]; then
+    # Refuse to restore while Apache is serving live writes
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet apache2; then
+        echo "ERROR: apache2 is running; stop it first (sudo systemctl stop apache2)" >&2
+        exit 1
+    fi
+
+    # Verify all required backup artifacts exist before touching anything
+    for db in librivox_blog librivox_catalog librivox_mediawiki librivox_forum; do
+        if [ ! -s "$FULL_ROOT/database/${db}.sql.zst.gpg" ]; then
+            echo "ERROR: Missing or empty database dump: $FULL_ROOT/database/${db}.sql.zst.gpg" >&2
+            exit 1
+        fi
+    done
+    for subdir in validator uploads user-content/wiki/images user-content/wp-content/uploads; do
+        if [ ! -d "$FULL_ROOT/$subdir" ]; then
+            echo "ERROR: Missing backup directory: $FULL_ROOT/$subdir" >&2
+            exit 1
+        fi
+    done
+
+    if [ "$AUTO_YES" -ne 1 ]; then
+        read -r -p "This will OVERWRITE all 4 databases and user content from $FULL_ROOT. Continue? [y/N] " confirm
+        case "$confirm" in
+            y|Y|yes|YES) ;;
+            *)
+                echo "Restore aborted."
+                exit 1
+                ;;
+        esac
+    fi
+
+    # Validate sudo access upfront before modifying databases
+    sudo -v
+
+    restore_db blog librivox_blog
+    restore_db catalog librivox_catalog
+    restore_db mediawiki librivox_mediawiki
+    restore_db forum librivox_forum
+
+    if [ -d "$FULL_ROOT/user-content/wordpress-root" ]; then
+        echo "Restoring unmanaged WordPress root files ..."
+        rsync -rlpt --chmod=Fu=rw,Fg=r,Fo=r \
+            "$FULL_ROOT/user-content/wordpress-root/" \
+            /librivox/www/librivox.org/wordpress/
+    fi
+
+    if [ -d "$FULL_ROOT/ssh" ]; then
+        echo "Restoring missing files in $HOME/.ssh (preserving existing files like authorized_keys) ..."
+        mkdir -p -m 700 "$HOME/.ssh"
+        rsync -rlpt --ignore-existing \
+            "$FULL_ROOT/ssh/" "$HOME/.ssh/"
+    fi
+
+    uploads_progress=""
+    if [ -t 1 ]; then
+        uploads_progress="--info=progress2"
+    fi
+
+    # Refresh sudo ticket in case database imports took longer than the sudo timeout,
+    # then run all www-data/librivox file restores in a single sudo invocation.
+    sudo -v
+    sudo bash -euo pipefail -c '
+        full_root="$1"
+        backup_user="$2"
+        uploads_progress="$3"
+        dir_chmod="Du=rwx,Dg=rwx,Do=rx,Fu=rw,Fg=rw,Fo=r"
+
+        echo "Restoring validator books ..."
+        mkdir -p /librivox/shared/librivox-validator-books
+        rsync -rlpt --delete --chown=www-data:librivox --chmod="$dir_chmod" \
+            "$full_root/validator/" \
+            /librivox/shared/librivox-validator-books/
+
+        echo "Restoring wiki images ..."
+        mkdir -p /librivox/www/wiki.librivox.org/images
+        rsync -rlpt --delete --chown="${backup_user}:www-data" --chmod="$dir_chmod" \
+            "$full_root/user-content/wiki/images/" \
+            /librivox/www/wiki.librivox.org/images/
+
+        echo "Restoring WordPress uploads ..."
+        mkdir -p /librivox/www/librivox.org/wordpress/wp-content/uploads
+        rsync -rlpt --delete --chown="${backup_user}:www-data" --chmod="$dir_chmod" \
+            "$full_root/user-content/wp-content/uploads/" \
+            /librivox/www/librivox.org/wordpress/wp-content/uploads/
+
+        echo "Restoring /librivox/shared/uploads/uploads/ (this may take a while) ..."
+        mkdir -p /librivox/shared/uploads/uploads
+        uploads_opts=(-rlpt --delete --chown=www-data:librivox --chmod="$dir_chmod")
+        if [ -n "$uploads_progress" ]; then
+            uploads_opts+=("$uploads_progress")
+        fi
+        rsync "${uploads_opts[@]}" \
+            "$full_root/uploads/" \
+            /librivox/shared/uploads/uploads/
+    ' _ "$FULL_ROOT" "$BACKUP_USER" "$uploads_progress"
+
+    cat <<EOF
+
+Restore from $FULL_ROOT complete.
+Next steps before starting Apache:
+  1. Run DB schema migrations (see docs.md):
+     - Catalog:   php /librivox/www/librivox.org/catalog/public_html/index.php migrate migrate
+     - MediaWiki: (cd /librivox/www/wiki.librivox.org && sudo -u www-data php maintenance/run.php update)
+     - phpBB:     (cd /librivox/www/forum.librivox.org/phpBB/bin && ./phpbbcli.php db:migrate)
+     - WordPress: visit /wp-admin/ after starting Apache
+  2. Rebuild Sphinx index: sudo indexer --all --rotate
+  3. Verify TLS certs in /etc/letsencrypt/live/librivox.org/
+  4. Start Apache and, once verified, remove $FULL_ROOT
+EOF
+    exit 0
+fi
+
+if [ "$MODE" = "full" ]; then
+    mkdir -p \
+        "$FULL_ROOT/database" \
+        "$FULL_ROOT/validator" \
+        "$FULL_ROOT/uploads" \
+        "$FULL_ROOT/user-content/wiki/images" \
+        "$FULL_ROOT/user-content/wp-content/uploads"
+
+    echo "Dumping databases to $FULL_ROOT/database ..."
+    dump_all_dbs "$FULL_ROOT/database"
+
+    echo "Syncing validator books ..."
+    sync_dir_linked "$BACKUP_ROOT/validator" \
+        /librivox/shared/librivox-validator-books/ \
+        "$FULL_ROOT/validator/"
+
+    echo "Syncing wiki images ..."
+    sync_dir_linked "$BACKUP_ROOT/user-content/wiki/images" \
+        /librivox/www/wiki.librivox.org/images/ \
+        "$FULL_ROOT/user-content/wiki/images/"
+
+    echo "Syncing WordPress uploads ..."
+    sync_dir_linked "$BACKUP_ROOT/user-content/wp-content/uploads" \
+        /librivox/www/librivox.org/wordpress/wp-content/uploads/ \
+        "$FULL_ROOT/user-content/wp-content/uploads/"
+
+    wp_root_dir=/librivox/www/librivox.org/wordpress
+    wp_root_files=()
+    if [ -f "$wp_root_dir/podcast.xml" ]; then
+        wp_root_files+=("$wp_root_dir/podcast.xml")
+    fi
+    shopt -s nullglob
+    for f in "$wp_root_dir"/google*.html; do
+        [ -f "$f" ] && wp_root_files+=("$f")
+    done
+    shopt -u nullglob
+    if [ -n "${wp_root_files[0]+x}" ]; then
+        echo "Syncing unmanaged WordPress root files ..."
+        mkdir -p "$FULL_ROOT/user-content/wordpress-root"
+        rsync -rlpt --chmod=u+rwX "${wp_root_files[@]}" \
+            "$FULL_ROOT/user-content/wordpress-root/"
+    fi
+
+    if [ -d "$HOME/.ssh" ]; then
+        echo "Syncing $HOME/.ssh ..."
+        mkdir -p "$FULL_ROOT/ssh"
+        rsync -rlpt --chmod=u+rwX --delete \
+            "$HOME/.ssh/" "$FULL_ROOT/ssh/"
+    fi
+
+    echo "Syncing /librivox/shared/uploads/uploads/ (this may take a while) ..."
+    uploads_opts=(-rlpt --chmod=u+rwX --delete)
+    if [ -t 1 ]; then
+        uploads_opts+=(--info=progress2)
+    fi
+    sync_dir "${uploads_opts[@]}" \
+        /librivox/shared/uploads/uploads/ \
+        "$FULL_ROOT/uploads/"
+
+    echo "Full local backup complete: $FULL_ROOT"
+    echo "Note: root-owned system files (e.g. /etc/letsencrypt, /etc/ssh/ssh_host_*) are not included."
+    exit 0
+fi
+
+# Daily mode
+today="$(date +%F)"
+dump_all_dbs "$BACKUP_ROOT/database/$today"
+
+# Only prune old DB backups after today's dumps have succeeded
+find "$BACKUP_ROOT/database" -mindepth 1 -maxdepth 1 -type d \
+    -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' \
+    -mtime +30 -exec rm -rf -- {} +
 
 # We just keep a "rolling snapshot" of the validator and user content.
 # Use -rlpt (preserving symlinks, perms, and mtimes without non-root chown/chgrp)
@@ -88,5 +368,8 @@ sync_dir -rlpt --chmod=u+rwX --delete \
     "$BACKUP_ROOT/user-content/wp-content/uploads/"
 
 # Off-site sync to rsync.net (keep trailing-slash semantics: /backups -> remote:backups)
-rsync -rlpt --delete --exclude=lost+found --exclude='.tmp-*' \
+rsync -rlpt --delete \
+    --exclude='/backups/lost+found' \
+    --exclude='/backups/full' \
+    --exclude='.tmp-*' \
     "$BACKUP_ROOT" "${RSYNC_NET_URL}:"
