@@ -24,11 +24,14 @@
 
 - name: cache
   file:
-    path: /var/cache/mediawiki
+    path: '{{ item }}'
     state: directory
     owner: "{{ ansible_facts['user_id'] }}"
     group: www-data
-    mode: 0775
+    mode: '2775'
+  with_items:
+    - /var/cache/mediawiki
+    - /var/cache/mediawiki/l10n
   become: true
 
 - name: images
