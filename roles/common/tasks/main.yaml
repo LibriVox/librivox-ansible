@@ -9,7 +9,7 @@
            'php8.5-zip', 'php8.5-apcu', 'php8.5-bz2', 'php8.5-gd',
            'php8.5-imagick', 'php8.5-xdebug', 'php-wikidiff2',
            'python3-certbot-apache', 'python3-mysqldb', 'sphinxsearch',
-           'mp3gain', 'unzip', 'bzip2', 'gnupg', 'rsync', 'memcached',
+           'mp3gain', 'unzip', 'bzip2', 'zstd', 'gnupg', 'rsync', 'memcached',
            'imagemagick', 'libapache2-mod-qos']
     state: latest
     update_cache: yes

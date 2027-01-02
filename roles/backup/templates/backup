@@ -1,40 +1,92 @@
-#!/bin/sh
+#!/usr/bin/env bash
+set -euo pipefail
 
-find /backups/database -type d -mtime +30 | xargs rm -r
+umask 077
 
-d=/backups/database/`date +%F`
-mkdir $d
+BACKUP_ROOT=/backups
+CONFIG_DIR=/librivox/etc/backup
+GPG_PASSPHRASE_FILE="$CONFIG_DIR/gpg-passphrase"
+LOCK_FILE="$CONFIG_DIR/.lock"
+RSYNC_NET_URL='{{ rsync_net_url }}'
 
-mysqldump --single-transaction \
-          -u librivox_blog -p{{ blog_db_password }} librivox_blog \
-          | bzip2 -zc \
-          | gpg --batch --passphrase {{ backups_gpg_passphrase }} --symmetric \
-          > $d/librivox_blog.sql.bz2.gpg
+# Ensure /backups is actually mounted so we don't fill up /
+if ! mountpoint -q "$BACKUP_ROOT"; then
+    echo "ERROR: $BACKUP_ROOT is not mounted" >&2
+    exit 1
+fi
 
-mysqldump --single-transaction \
-          -u catalog -p{{ catalog_db_password }} librivox_catalog \
-          | bzip2 -zc \
-          | gpg --batch --passphrase {{ backups_gpg_passphrase }} --symmetric \
-          > $d/librivox_catalog.sql.bz2.gpg
+# Prevent overlapping backup runs
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+    echo "ERROR: Another backup is already running" >&2
+    exit 1
+fi
 
-mysqldump --single-transaction \
-          -u mediawiki -p{{ wiki_db_password }} librivox_mediawiki \
-          | bzip2 -zc \
-          | gpg --batch --passphrase {{ backups_gpg_passphrase }} --symmetric \
-          > $d/librivox_mediawiki.sql.bz2.gpg
+# Stage today's database dumps in a temp dir so partial/failed dumps never
+# overwrite good backups or trigger pruning.
+today="$(date +%F)"
+db_dir="$BACKUP_ROOT/database/$today"
+tmp_dir="$(mktemp -d "$BACKUP_ROOT/database/.tmp-XXXXXX")"
+trap 'rm -rf -- "$tmp_dir"' EXIT
 
-mysqldump --single-transaction \
-          -u librivox_forum -p{{ forum_db_password }} librivox_forum \
-          | bzip2 -zc \
-          | gpg --batch --passphrase {{ backups_gpg_passphrase }} --symmetric \
-          > $d/librivox_forum.sql.bz2.gpg
+dump_db() {
+    local name="$1"
+    local db="$2"
+    local out="$tmp_dir/${db}.sql.zst.gpg"
 
-# We just keep a "rolling snapshot" of the validator and user content
-rsync -r --delete /librivox/shared/librivox-validator-books/ \
-                  /backups/validator
-rsync -r --delete /librivox/www/wiki.librivox.org/images/ \
-                  /backups/user-content/wiki/images
-rsync -r --delete /librivox/www/librivox.org/wordpress/wp-content/uploads/ \
-                  /backups/user-content/wp-content/uploads
+    mysqldump --defaults-extra-file="$CONFIG_DIR/mysql-${name}.cnf" \
+        --single-transaction \
+        --hex-blob \
+        "$db" \
+        | zstd -c \
+        | gpg --batch --yes --pinentry-mode loopback \
+              --passphrase-file "$GPG_PASSPHRASE_FILE" \
+              --symmetric -z 0 \
+              -o "$out"
 
-rsync -r --checksum --delete --exclude=lost+found /backups {{ rsync_net_url }}:
+    if [ ! -s "$out" ]; then
+        echo "ERROR: Empty backup produced for $db" >&2
+        exit 1
+    fi
+}
+
+dump_db blog librivox_blog
+dump_db catalog librivox_catalog
+dump_db mediawiki librivox_mediawiki
+dump_db forum librivox_forum
+
+mkdir -p "$db_dir"
+mv -f "$tmp_dir"/*.sql.zst.gpg "$db_dir/"
+rmdir "$tmp_dir"
+
+# Only prune old DB backups after today's dumps have succeeded
+find "$BACKUP_ROOT/database" -mindepth 1 -maxdepth 1 -type d \
+    -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' \
+    -mtime +30 -exec rm -rf -- {} +
+
+# Rsync helper that tolerates exit code 24 (vanished source files on a live site)
+sync_dir() {
+    local rc=0
+    rsync "$@" || rc=$?
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 24 ]; then
+        return "$rc"
+    fi
+    return 0
+}
+
+# We just keep a "rolling snapshot" of the validator and user content.
+# Use -rlpt (preserving symlinks, perms, and mtimes without non-root chown/chgrp)
+# so unchanged files are skipped by size+mtime instead of full re-copies.
+sync_dir -rlpt --chmod=u+rwX --delete \
+    /librivox/shared/librivox-validator-books/ \
+    "$BACKUP_ROOT/validator/"
+sync_dir -rlpt --chmod=u+rwX --delete \
+    /librivox/www/wiki.librivox.org/images/ \
+    "$BACKUP_ROOT/user-content/wiki/images/"
+sync_dir -rlpt --chmod=u+rwX --delete \
+    /librivox/www/librivox.org/wordpress/wp-content/uploads/ \
+    "$BACKUP_ROOT/user-content/wp-content/uploads/"
+
+# Off-site sync to rsync.net (keep trailing-slash semantics: /backups -> remote:backups)
+rsync -rlpt --delete --exclude=lost+found --exclude='.tmp-*' \
+    "$BACKUP_ROOT" "${RSYNC_NET_URL}:"

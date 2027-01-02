@@ -4,8 +4,8 @@ set -eu
 # Generate new random secrets for librivox-ansible vaults and print the
 # ansible-vault command to edit them manually.
 #
-# Note: DB passwords and backups_gpg_passphrase use [A-Za-z0-9] only because
-# roles/backup/templates/backup passes them unquoted to /bin/sh.
+# Note: DB passwords and backups_gpg_passphrase use [A-Za-z0-9] to avoid
+# quoting/escaping edge cases across config files and CLI tools.
 
 rand_alnum() {
     local len="$1"
